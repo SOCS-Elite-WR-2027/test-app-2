@@ -1,11 +1,14 @@
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/reminder.dart';
+import '../services/geofence_service.dart';
 import '../services/reminder_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_button.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_text_field.dart';
+import 'place_picker_screen.dart';
 
 class AddEditReminderScreen extends StatefulWidget {
   const AddEditReminderScreen({
@@ -24,9 +27,6 @@ class AddEditReminderScreen extends StatefulWidget {
 }
 
 class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
-  static const double _tempLatitude = 12.9716;
-  static const double _tempLongitude = 77.5946;
-
   static const Map<String, IconData> _categories = {
     'General': Icons.bookmark_outline_rounded,
     'Shopping': Icons.shopping_bag_outlined,
@@ -43,11 +43,13 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
   late final TextEditingController _notesController;
   late final TextEditingController _placeController;
 
+  LatLng? _selectedLocation;
   late ReminderTriggerType _triggerType;
   late String _category;
   late ReminderPriority _priority;
   late double _radius;
   bool _isSaving = false;
+  bool _showLocationError = false;
 
   @override
   void initState() {
@@ -56,10 +58,13 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
     _titleController = TextEditingController(text: existing?.title ?? '');
     _notesController = TextEditingController(text: existing?.notes ?? '');
     _placeController = TextEditingController(text: existing?.placeName ?? '');
+    if (existing != null) {
+      _selectedLocation = LatLng(existing.latitude, existing.longitude);
+    }
     _triggerType = existing?.triggerType ?? ReminderTriggerType.arrive;
     _category = existing?.category ?? 'General';
     _priority = existing?.priority ?? ReminderPriority.medium;
-    _radius = existing?.radius ?? 150;
+    _radius = (existing?.radius ?? 200).clamp(100.0, 1000.0);
   }
 
   @override
@@ -92,8 +97,30 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
     }
   }
 
+  Future<void> _openPlacePicker() async {
+    final picked = await Navigator.of(context).push<PickedLocation>(
+      MaterialPageRoute(
+        builder: (_) => PlacePickerScreen(
+          initialLocation: _selectedLocation,
+          initialRadius: _radius,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _selectedLocation = picked.location;
+      _radius = picked.radius;
+      _showLocationError = false;
+    });
+  }
+
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    final formValid = _formKey.currentState!.validate();
+    final location = _selectedLocation;
+    if (location == null) {
+      setState(() => _showLocationError = true);
+    }
+    if (!formValid || location == null) return;
 
     setState(() => _isSaving = true);
     final now = DateTime.now();
@@ -105,8 +132,8 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
       title: _titleController.text.trim(),
       notes: _notesController.text.trim(),
       placeName: _placeController.text.trim(),
-      latitude: existing?.latitude ?? _tempLatitude,
-      longitude: existing?.longitude ?? _tempLongitude,
+      latitude: location.latitude,
+      longitude: location.longitude,
       radius: _radius,
       triggerType: _triggerType,
       category: _category,
@@ -119,8 +146,10 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
     try {
       if (widget.isEditing) {
         await _reminderService.updateReminder(reminder);
+        await GeofenceService.instance.syncForReminder(reminder);
       } else {
-        await _reminderService.createReminder(reminder);
+        final created = await _reminderService.createReminder(reminder);
+        await GeofenceService.instance.syncForReminder(created);
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -150,6 +179,7 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final location = _selectedLocation;
 
     return Scaffold(
       appBar: AppBar(
@@ -204,15 +234,52 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
                               return null;
                             },
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Temporary coordinates: '
-                            '${(widget.reminder?.latitude ?? _tempLatitude).toStringAsFixed(4)}, '
-                            '${(widget.reminder?.longitude ?? _tempLongitude).toStringAsFixed(4)}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
+                          const SizedBox(height: 12),
+                          AppButton(
+                            label: location == null
+                                ? 'Pick Location on Map'
+                                : 'Change Location on Map',
+                            icon: Icons.map_outlined,
+                            isOutlined: true,
+                            onPressed: _openPlacePicker,
                           ),
+                          const SizedBox(height: 8),
+                          if (location != null)
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  size: 16,
+                                  color: theme.colorScheme.secondary,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Selected: '
+                                    '${location.latitude.toStringAsFixed(5)}, '
+                                    '${location.longitude.toStringAsFixed(5)}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.secondary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else if (_showLocationError)
+                            Text(
+                              'Please pick a location on the map.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.error,
+                              ),
+                            )
+                          else
+                            Text(
+                              'Tap the button above to choose coordinates on the map.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -267,9 +334,9 @@ class _AddEditReminderScreenState extends State<AddEditReminderScreen> {
                           ),
                           Slider(
                             value: _radius,
-                            min: 50,
-                            max: 500,
-                            divisions: 9,
+                            min: 100,
+                            max: 1000,
+                            divisions: 18,
                             label: '${_radius.round()} m',
                             onChanged: (value) {
                               setState(() => _radius = value);

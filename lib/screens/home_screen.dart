@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/reminder.dart';
+import '../services/geofence_service.dart';
 import '../services/reminder_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_card.dart';
@@ -42,10 +43,15 @@ class HomeScreen extends StatelessWidget {
     bool completed,
   ) async {
     try {
+      final newStatus =
+          completed ? ReminderStatus.completed : ReminderStatus.active;
       await service.updateStatus(
         userId: userId,
         reminderId: reminder.id,
-        status: completed ? ReminderStatus.completed : ReminderStatus.active,
+        status: newStatus,
+      );
+      await GeofenceService.instance.syncForReminder(
+        reminder.copyWith(status: newStatus),
       );
     } catch (e) {
       if (!context.mounted) return;
@@ -63,14 +69,16 @@ class HomeScreen extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await service.deleteReminder(userId: userId, reminderId: reminder.id);
+      await GeofenceService.instance.removeForReminder(reminder.id);
       messenger.clearSnackBars();
       messenger.showSnackBar(
         SnackBar(
           content: Text('Deleted "${reminder.title}"'),
           action: SnackBarAction(
             label: 'Undo',
-            onPressed: () {
-              service.createReminder(reminder);
+            onPressed: () async {
+              final restored = await service.createReminder(reminder);
+              await GeofenceService.instance.syncForReminder(restored);
             },
           ),
         ),

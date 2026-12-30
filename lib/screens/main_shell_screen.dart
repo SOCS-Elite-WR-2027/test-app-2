@@ -36,7 +36,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
   Widget build(BuildContext context) {
     final pages = [
       HomeScreen(userId: widget.userId, userName: widget.userName),
-      const MapScreen(),
+      MapScreen(userId: widget.userId),
       const SharedScreen(),
       ProfileScreen(userName: widget.userName),
     ];
