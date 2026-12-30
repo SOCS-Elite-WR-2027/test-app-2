@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /reminders/{reminderId} {
+        allow read, delete: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && request.resource.data.userId == userId
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.placeName is string
+          && request.resource.data.latitude is number
+          && request.resource.data.longitude is number
+          && request.resource.data.radius is number
+          && request.resource.data.radius > 0
+          && request.resource.data.triggerType in ['arrive', 'leave']
+          && request.resource.data.priority in ['low', 'medium', 'high']
+          && request.resource.data.status in ['active', 'completed'];
+
+        allow update: if isOwner(userId)
+          && request.resource.data.userId == userId
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.radius is number
+          && request.resource.data.radius > 0
+          && request.resource.data.triggerType in ['arrive', 'leave']
+          && request.resource.data.priority in ['low', 'medium', 'high']
+          && request.resource.data.status in ['active', 'completed'];
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
